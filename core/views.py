@@ -25,6 +25,7 @@ from laboratory.models import LabOrder
 from pharmacy.models import Dispense
 from billing.models import Payment
 from notifications.models import Notification
+from notifications.services import email_patient_portal_update
 from pharmacy.models import Medicine
 
 def home(request):
@@ -206,7 +207,9 @@ def prescription_finalize(request,pk):
     if request.method!='POST' or rx.finalized_at: return HttpResponse(status=400)
     if not rx.items.exists(): return HttpResponse('Add at least one medicine before finalizing.',status=400)
     rx.finalized_at=timezone.now(); rx.save(update_fields=['finalized_at','updated_at']); AuditEvent.objects.create(actor=request.user,action='prescription.finalized',object_type='Prescription',object_id=rx.prescription_id)
-    if rx.patient.user_id: Notification.objects.create(recipient=rx.patient.user,category='PRESCRIPTION',title='Prescription available',message=f'Your prescription {rx.prescription_id} is ready.',link=f'/prescriptions/{rx.pk}/pdf/')
+    if rx.patient.user_id:
+        Notification.objects.create(recipient=rx.patient.user,category='PRESCRIPTION',title='Prescription available',message=f'Your prescription {rx.prescription_id} is ready.',link=f'/prescriptions/{rx.pk}/pdf/')
+        email_patient_portal_update(patient=rx.patient,request=request,actor=request.user,event='prescription')
     return redirect('prescription_pdf',pk=rx.pk)
 
 @roles_allowed('DOCTOR','PATIENT','SUPER_ADMIN','HOSPITAL_ADMIN')
@@ -240,7 +243,9 @@ def lab_result(request,pk):
     order=get_object_or_404(LabOrder,pk=pk); form=LabResultForm(request.POST or None,instance=order)
     if request.method=='POST' and form.is_valid():
         order=form.save(commit=False); order.status=LabOrder.Status.COMPLETED; order.approved_by=request.user; order.approved_at=timezone.now(); order.save(); AuditEvent.objects.create(actor=request.user,action='lab_result.approved',object_type='LabOrder',object_id=str(order.pk))
-        if order.patient.user_id: Notification.objects.create(recipient=order.patient.user,category='LAB',title='Laboratory result available',message=f'Your {order.test.name} result is ready.',link='/laboratory/orders/')
+        if order.patient.user_id:
+            Notification.objects.create(recipient=order.patient.user,category='LAB',title='Laboratory result available',message=f'Your {order.test.name} result is ready.',link='/laboratory/orders/')
+            email_patient_portal_update(patient=order.patient,request=request,actor=request.user,event='lab-result')
         return redirect('lab_orders')
     return render(request,'core/form.html',{'form':form,'title':f'Enter result · {order.test.name}'})
 
@@ -260,7 +265,9 @@ def invoice_create(request):
     form=InvoiceForm(request.POST or None)
     if request.method=='POST' and form.is_valid():
         invoice=form.save(commit=False); invoice.invoice_id='HC-INV-'+uuid.uuid4().hex[:10].upper(); invoice.save(); AuditEvent.objects.create(actor=request.user,action='billing.invoice_created',object_type='Invoice',object_id=invoice.invoice_id)
-        if invoice.patient.user_id: Notification.objects.create(recipient=invoice.patient.user,category='BILLING',title='New invoice',message=f'Invoice {invoice.invoice_id} is available.',link='/billing/invoices/')
+        if invoice.patient.user_id:
+            Notification.objects.create(recipient=invoice.patient.user,category='BILLING',title='New invoice',message=f'Invoice {invoice.invoice_id} is available.',link='/billing/invoices/')
+            email_patient_portal_update(patient=invoice.patient,request=request,actor=request.user,event='invoice')
         return redirect('invoice_list')
     return render(request,'core/form.html',{'form':form,'title':'Create invoice'})
 
@@ -283,7 +290,9 @@ def payment_create(request,pk):
                 locked.status='PAID' if locked.balance==0 else 'PARTIAL'; locked.save(update_fields=['status','updated_at'])
         if not form.errors:
             AuditEvent.objects.create(actor=request.user,action='billing.payment_recorded',object_type='Invoice',object_id=invoice.invoice_id)
-            if invoice.patient.user_id: Notification.objects.create(recipient=invoice.patient.user,category='BILLING',title='Payment recorded',message=f'A payment was recorded for invoice {invoice.invoice_id}.',link='/billing/invoices/')
+            if invoice.patient.user_id:
+                Notification.objects.create(recipient=invoice.patient.user,category='BILLING',title='Payment recorded',message=f'A payment was recorded for invoice {invoice.invoice_id}.',link='/billing/invoices/')
+                email_patient_portal_update(patient=invoice.patient,request=request,actor=request.user,event='payment')
             return redirect('invoice_list')
     return render(request,'core/form.html',{'form':form,'title':f'Record payment · {invoice.invoice_id}'})
 
